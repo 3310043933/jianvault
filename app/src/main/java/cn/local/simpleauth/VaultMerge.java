@@ -75,7 +75,7 @@ final class VaultMerge {
         RecordKey(Otp.Account a) {
             this.a = a;
             int value = Objects.hash(a.issuer, a.name, a.secret, a.algorithm, a.digits, a.period, a.passwordOnly, a.groupId,
-                a.login.website, a.login.username, a.login.password, a.login.notes);
+                a.login.website, a.login.username, a.login.password, a.login.notes, a.login.attachments);
             for (RecoveryCodes.Entry e : a.recoveryCodes) value = 31 * value + Objects.hash(e.code, e.used);
             hash = value;
         }
@@ -86,7 +86,7 @@ final class VaultMerge {
             if (a.passwordOnly != b.passwordOnly || a.digits != b.digits || a.period != b.period
                 || !a.issuer.equals(b.issuer) || !a.name.equals(b.name) || !a.secret.equals(b.secret) || !a.algorithm.equals(b.algorithm)
                 || !a.groupId.equals(b.groupId) || !a.login.website.equals(b.login.website) || !a.login.username.equals(b.login.username)
-                || !a.login.password.equals(b.login.password) || !a.login.notes.equals(b.login.notes) || a.recoveryCodes.size() != b.recoveryCodes.size()) return false;
+                || !a.login.attachments.equals(b.login.attachments) || !a.login.password.equals(b.login.password) || !a.login.notes.equals(b.login.notes) || a.recoveryCodes.size() != b.recoveryCodes.size()) return false;
             for (int i = 0; i < a.recoveryCodes.size(); i++) {
                 RecoveryCodes.Entry x = a.recoveryCodes.get(i), y = b.recoveryCodes.get(i);
                 if (!x.code.equals(y.code) || x.used != y.used) return false;

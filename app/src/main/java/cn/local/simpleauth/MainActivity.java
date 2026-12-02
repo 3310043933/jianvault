@@ -35,15 +35,21 @@ public class MainActivity extends Activity {
     private Screen screen = Screen.OTP;
     private String selectedGroupId, passwordQuery = "";
     private Vault vault;
-    private boolean unlocked, authenticating, fatal;
+    private volatile boolean unlocked;
+    private boolean authenticating, fatal;
     private String pendingUri;
     private android.net.Uri pendingBackupRead, pendingBackupWrite;
     private String pendingBackupFileText;
-    private int backupGeneration;
+    private volatile int backupGeneration;
+    private AttachmentFileRequest pendingAttachment;
+    private static final class AttachmentFileRequest {
+        final AttachmentTarget target; final boolean export; android.net.Uri uri; boolean cancelled;
+        AttachmentFileRequest(AttachmentTarget target, boolean export) { this.target = target; this.export = export; }
+    }
     private final java.util.concurrent.ExecutorService backupWorker = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final class BackupFileHandoff {
-        final String encrypted; final android.net.Uri read, write;
-        BackupFileHandoff(String encrypted, android.net.Uri read, android.net.Uri write) { this.encrypted = encrypted; this.read = read; this.write = write; }
+        final String encrypted; final android.net.Uri read, write; final AttachmentFileRequest attachment;
+        BackupFileHandoff(String encrypted, android.net.Uri read, android.net.Uri write, AttachmentFileRequest attachment) { this.encrypted = encrypted; this.read = read; this.write = write; this.attachment = attachment; }
     }
     private AlertDialog activeDialog;
     private final List<AlertDialog> secureDialogs = new ArrayList<>();
@@ -59,7 +65,7 @@ public class MainActivity extends Activity {
         vault = new Vault(this);
         Object retained = getLastNonConfigurationInstance();
         if (retained instanceof BackupFileHandoff) {
-            BackupFileHandoff files = (BackupFileHandoff)retained; pendingBackupFileText = files.encrypted; pendingBackupRead = files.read; pendingBackupWrite = files.write;
+            BackupFileHandoff files = (BackupFileHandoff)retained; pendingBackupFileText = files.encrypted; pendingBackupRead = files.read; pendingBackupWrite = files.write; pendingAttachment = files.attachment;
         }
         if (state != null) authenticating = state.getBoolean("authenticating", false);
         root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(BG);
@@ -81,7 +87,7 @@ public class MainActivity extends Activity {
         lockedScreen();
     }
     @Override protected void onSaveInstanceState(Bundle out) { super.onSaveInstanceState(out); out.putBoolean("authenticating", authenticating); }
-    @Override public Object onRetainNonConfigurationInstance() { return new BackupFileHandoff(pendingBackupFileText, pendingBackupRead, pendingBackupWrite); }
+    @Override public Object onRetainNonConfigurationInstance() { return new BackupFileHandoff(pendingBackupFileText, pendingBackupRead, pendingBackupWrite, pendingAttachment); }
     @Override protected void onResume() { super.onResume(); if (!isFinishing() && AppLanguage.hasSelection(this) && !unlocked && !authenticating) unlock(); }
     @Override protected void onStop() {
         super.onStop(); handler.removeCallbacks(ticker);
@@ -135,10 +141,17 @@ public class MainActivity extends Activity {
             if (result == RESULT_OK && data != null) pendingBackupWrite = data.getData();
             else pendingBackupFileText = null;
         }
+        if (request == 75 || request == 76) {
+            if (pendingAttachment != null && pendingAttachment.export == (request == 76)) {
+                if (result == RESULT_OK && data != null && data.getData() != null) pendingAttachment.uri = data.getData();
+                else pendingAttachment.cancelled = true;
+            } else pendingAttachment = null;
+        }
         continueBackupFiles();
     }
     private void continueBackupFiles() {
         if (!unlocked || authenticating) return;
+        continueAttachmentFiles();
         if (pendingBackupRead != null) { android.net.Uri uri = pendingBackupRead; pendingBackupRead = null; readBackupFile(uri); }
         if (pendingBackupWrite != null) {
             android.net.Uri uri = pendingBackupWrite; String text = pendingBackupFileText;
@@ -444,6 +457,7 @@ public class MainActivity extends Activity {
             if (selectedGroupId != null && !selectedGroupId.isEmpty() && !hasGroup(selectedGroupId)) selectedGroupId = "";
             render(); return true;
         }
+        catch (IllegalArgumentException e) { toast(localError(e.getMessage())); return false; }
         catch (Exception e) { toast(getString(R.string.ui_could_not_save_existing_accounts_114)); return false; }
     }
     private void copy(Otp.Account a) {
@@ -630,6 +644,102 @@ public class MainActivity extends Activity {
             }
         }, saved -> toast(getString(R.string.ui_encrypted_txt_backup_saved_180)));
     }
+    private String attachmentDeletionNotice(Otp.Account account) {
+        return account.login.attachments.isEmpty() ? "" : "\n\n" + getString(R.string.attachment_entry_delete_warning);
+    }
+    private void manageAttachments(Otp.Account account) {
+        if (!unlocked || fatal || !accounts.contains(account)) { toast(getString(R.string.ui_please_reopen_this_entry_181)); return; }
+        LinearLayout body = backupForm();
+        body.addView(text(getString(R.string.attachments_help), 13, MUTED, false)); space(body, 12);
+        button(body, getString(R.string.attachment_add), () -> chooseAttachmentFile(account, -1)); space(body, 12);
+        if (account.login.attachments.isEmpty()) body.addView(text(getString(R.string.attachment_empty), 15, MUTED, false));
+        for (int i = 0; i < account.login.attachments.size(); i++) {
+            final int index = i; Attachment file = account.login.attachments.get(i);
+            LinearLayout row = card(); row.addView(text(file.name, 16, INK, true));
+            row.addView(text(getString(R.string.attachment_size, file.size()), 12, MUTED, false));
+            button(row, getString(R.string.attachment_save), () -> showSecure(new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.attachment_save)).setMessage(getString(R.string.attachment_export_warning))
+                .setNegativeButton(getString(R.string.ui_cancel_069), null).setPositiveButton(getString(R.string.attachment_save), (d, w) -> chooseAttachmentFile(account, index)).create()));
+            Button remove = new Button(this); remove.setText(getString(R.string.attachment_remove)); row.addView(remove);
+            remove.setOnClickListener(v -> showSecure(new AlertDialog.Builder(this).setTitle(getString(R.string.attachment_delete_title, file.name))
+                .setMessage(getString(R.string.attachment_delete_help)).setNegativeButton(getString(R.string.ui_keep_096), null)
+                .setPositiveButton(getString(R.string.attachment_remove), (d, w) -> {
+                    List<Attachment> files = new ArrayList<>(account.login.attachments); files.remove(index);
+                    Otp.Account saved = updateLogin(account, account.login.withAttachments(files));
+                    if (saved != null) { dismissAttachmentDialogs(); manageAttachments(saved); }
+                }).create()));
+            body.addView(row); space(body, 10);
+        }
+        ScrollView scroll = new ScrollView(this); scroll.addView(body);
+        showSecure(new AlertDialog.Builder(this).setTitle(getString(R.string.attachments_title, account.login.attachments.size()))
+            .setView(scroll).setNegativeButton(getString(R.string.ui_close_079), null).create());
+    }
+    private void dismissAttachmentDialogs() {
+        for (AlertDialog dialog : new ArrayList<>(secureDialogs)) dialog.dismiss();
+    }
+    private void chooseAttachmentFile(Otp.Account account, int fileIndex) {
+        if (!unlocked || fatal || !accounts.contains(account)) { toast(getString(R.string.ui_please_reopen_this_entry_181)); return; }
+        if (fileIndex < 0 && account.login.attachments.size() >= Attachment.MAX_PER_ENTRY) { toast(getString(R.string.attachment_entry_limit)); return; }
+        try {
+            boolean export = fileIndex >= 0;
+            AttachmentTarget target = new AttachmentTarget(new VaultState(accounts, groups), accounts.indexOf(account), fileIndex);
+            Intent intent = new Intent(export ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType(export ? account.login.attachments.get(fileIndex).mimeType : "*/*");
+            if (export) intent.putExtra(Intent.EXTRA_TITLE, account.login.attachments.get(fileIndex).name);
+            pendingAttachment = new AttachmentFileRequest(target, export);
+            startActivityForResult(intent, export ? 76 : 75);
+        } catch (Exception error) { pendingAttachment = null; toast(getString(R.string.attachment_failed)); }
+    }
+    private String attachmentDisplayName(android.net.Uri uri) {
+        String name = null;
+        try (android.database.Cursor cursor = getContentResolver().query(uri, new String[]{android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+        }
+        if (name == null || name.trim().isEmpty()) name = "attachment";
+        name = name.replaceAll("[\\\\/\\p{Cntrl}]", "_");
+        if (name.length() > 240) { int end = 240; if (Character.isHighSurrogate(name.charAt(end - 1))) end--; name = name.substring(0, end); }
+        return name.equals(".") || name.equals("..") ? "attachment" : name;
+    }
+    private void continueAttachmentFiles() {
+        if (!unlocked || authenticating || pendingAttachment == null || (pendingAttachment.uri == null && !pendingAttachment.cancelled)) return;
+        AttachmentFileRequest request = pendingAttachment; pendingAttachment = null;
+        try {
+            if (fatal || !request.target.matches(new VaultState(accounts, groups))) { toast(getString(R.string.attachment_target_changed)); return; }
+            Otp.Account account = accounts.get(request.target.accountIndex);
+            if (request.cancelled) { screen = Screen.PASSWORDS; render(); manageAttachments(account); return; }
+            if (!request.export) {
+                backupTask(getString(R.string.attachment_reading), () -> {
+                    String name = attachmentDisplayName(request.uri);
+                    String mime = getContentResolver().getType(request.uri);
+                    if (mime == null || !mime.matches("[A-Za-z0-9!#$&^_.+-]+/[A-Za-z0-9!#$&^_.+-]+")) mime = "application/octet-stream";
+                    try (java.io.InputStream input = getContentResolver().openInputStream(request.uri)) { return Attachment.read(name, mime, input); }
+                }, file -> {
+                    if (!accounts.contains(account)) { toast(getString(R.string.attachment_target_changed)); return; }
+                    if (account.login.attachments.contains(file)) { toast(getString(R.string.attachment_duplicate)); manageAttachments(account); return; }
+                    List<Attachment> files = new ArrayList<>(account.login.attachments); files.add(file);
+                    Otp.Account saved = updateLogin(account, account.login.withAttachments(files));
+                    if (saved != null) { screen = Screen.PASSWORDS; render(); toast(getString(R.string.attachment_added)); manageAttachments(saved); }
+                });
+            } else {
+                Attachment file = account.login.attachments.get(request.target.attachmentIndex);
+                final int generation = backupGeneration + 1;
+                backupTask(getString(R.string.attachment_writing), () -> {
+                    byte[] bytes = file.bytes();
+                    try {
+                        if (!unlocked || generation != backupGeneration) throw new java.io.IOException("Attachment export cancelled");
+                        try (java.io.OutputStream output = getContentResolver().openOutputStream(request.uri, "wt")) {
+                            if (output == null) throw new java.io.IOException("Unavailable attachment stream");
+                            for (int offset = 0; offset < bytes.length; offset += 8192) {
+                                if (!unlocked || generation != backupGeneration) throw new java.io.IOException("Attachment export cancelled");
+                                output.write(bytes, offset, Math.min(8192, bytes.length - offset));
+                            }
+                            output.flush(); return true;
+                        }
+                    } finally { java.util.Arrays.fill(bytes, (byte)0); }
+                }, saved -> { screen = Screen.PASSWORDS; render(); toast(getString(R.string.attachment_saved)); manageAttachments(account); });
+            }
+        } catch (Exception error) { toast(getString(R.string.attachment_failed)); }
+    }
     private Otp.Account updateLogin(Otp.Account old, LoginDetails details) {
         int index = accounts.indexOf(old);
         if (index < 0 || !unlocked) { toast(getString(R.string.ui_please_reopen_this_entry_181)); return null; }
@@ -652,6 +762,7 @@ public class MainActivity extends Activity {
         Button copyPassword = new Button(this); copyPassword.setText(getString(R.string.ui_copy_password_195)); copyPassword.setOnClickListener(v -> copySensitive(account.login.password, getString(R.string.ui_website_password_083), getString(R.string.ui_password_copied_paste_it_promptly_196))); form.addView(copyPassword);
         space(form, 14); form.addView(text(getString(R.string.ui_notes_197), 12, MUTED, false));
         form.addView(text(account.login.notes.isEmpty() ? getString(R.string.ui_not_provided_189) : account.login.notes, 15, account.login.notes.isEmpty() ? MUTED : INK, false)); space(form, 12);
+        Button attachments = makeButton(getString(R.string.attachments_title, account.login.attachments.size()), () -> {}); form.addView(attachments); space(form, 12);
         Button move = new Button(this); move.setText(getString(R.string.ui_move_to_another_group_ungrouped_198)); form.addView(move);
         Button delete = new Button(this); delete.setText(getString(R.string.ui_delete_website_credentials_199)); delete.setTextColor(0xFF9C3D36); form.addView(delete);
         ScrollView scroll = new ScrollView(this); scroll.addView(form);
@@ -659,9 +770,10 @@ public class MainActivity extends Activity {
             .setNegativeButton(getString(R.string.ui_close_079), null).setPositiveButton(getString(R.string.ui_edit_201), null);
         if (!account.passwordOnly) builder.setNeutralButton(getString(R.string.ui_remove_login_details_202), null);
         AlertDialog dialog = showSecure(builder.create());
+        attachments.setOnClickListener(v -> { dialog.dismiss(); manageAttachments(account); });
         move.setOnClickListener(v -> { dialog.dismiss(); movePassword(account); });
         delete.setOnClickListener(v -> showSecure(new AlertDialog.Builder(this).setTitle(getString(R.string.delete_credentials_title, account.issuer))
-            .setMessage(account.passwordOnly ? getString(account.recoveryCodes.isEmpty() ? R.string.delete_credentials_body : R.string.delete_credentials_legacy_body) : getString(R.string.ui_only_login_details_and_notes_207))
+            .setMessage((account.passwordOnly ? getString(account.recoveryCodes.isEmpty() ? R.string.delete_credentials_body : R.string.delete_credentials_legacy_body) : getString(R.string.ui_only_login_details_and_notes_207)) + attachmentDeletionNotice(account))
             .setNegativeButton(getString(R.string.ui_keep_096), null).setPositiveButton(getString(R.string.ui_delete_208), (d, w) -> {
                 boolean saved;
                 if (account.passwordOnly) { List<Otp.Account> next = new ArrayList<>(accounts); next.remove(account); saved = persist(next); }
@@ -670,7 +782,7 @@ public class MainActivity extends Activity {
             }).create()));
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> { dialog.dismiss(); editLogin(account); });
         if (!account.passwordOnly) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v ->
-            showSecure(new AlertDialog.Builder(this).setTitle(getString(R.string.ui_remove_login_details_209)).setMessage(getString(R.string.ui_only_the_website_url_username_210))
+            showSecure(new AlertDialog.Builder(this).setTitle(getString(R.string.ui_remove_login_details_209)).setMessage(getString(R.string.ui_only_the_website_url_username_210) + attachmentDeletionNotice(account))
                 .setNegativeButton(getString(R.string.ui_keep_096), null).setPositiveButton(getString(R.string.ui_remove_097), (d, w) -> {
                     if (updateLogin(account, LoginDetails.EMPTY) != null) { password.setText("••••••••"); dialog.dismiss(); }
                 }).create()));
@@ -709,7 +821,7 @@ public class MainActivity extends Activity {
             .setView(scroll).setNegativeButton(getString(R.string.ui_cancel_069), null).setPositiveButton(getString(R.string.ui_save_encrypted_221), null).create());
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             try {
-                LoginDetails details = new LoginDetails(website.getText().toString(), username.getText().toString(), password.getText().toString(), notes.getText().toString()); details.requireCredentials();
+                LoginDetails details = new LoginDetails(website.getText().toString(), username.getText().toString(), password.getText().toString(), notes.getText().toString(), account == null ? java.util.Collections.emptyList() : account.login.attachments); details.requireCredentials();
                 String groupId = groupIds.get(group.getSelectedItemPosition());
                 Otp.Account saved;
                 if (account == null) {

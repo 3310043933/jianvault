@@ -129,6 +129,24 @@ final class ErrorMessages {
         RESOURCE_KEYS.put("Key 不能全部为空格", "validation_error_059");
         ENGLISH.put("Key 需为 12～1024 个字符，建议使用较长的随机口令", "Use a key of 12–1024 characters, preferably a long random passphrase.");
         RESOURCE_KEYS.put("Key 需为 12～1024 个字符，建议使用较长的随机口令", "validation_error_060");
+        ENGLISH.put("Invalid attachment filename", "The attachment filename is invalid.");
+        RESOURCE_KEYS.put("Invalid attachment filename", "attachment_invalid_name");
+        ENGLISH.put("Invalid attachment media type", "The attachment media type is invalid.");
+        RESOURCE_KEYS.put("Invalid attachment media type", "attachment_invalid_type");
+        ENGLISH.put("Attachment exceeds 2 MiB", "Each attachment must be no larger than 2 MiB.");
+        RESOURCE_KEYS.put("Attachment exceeds 2 MiB", "attachment_too_large");
+        ENGLISH.put("Invalid attachment data", "The attachment data is invalid or damaged.");
+        RESOURCE_KEYS.put("Invalid attachment data", "attachment_invalid_data");
+        ENGLISH.put("Too many attachments or invalid attachment list", "Each entry supports up to 10 valid attachments.");
+        RESOURCE_KEYS.put("Too many attachments or invalid attachment list", "attachment_list_invalid");
+        ENGLISH.put("Vault attachment limit exceeded", "All attachments together must fit within 3 MiB and 100 files. No changes were saved.");
+        RESOURCE_KEYS.put("Vault attachment limit exceeded", "attachment_vault_limit");
+        ENGLISH.put("Attachment target changed", "The vault changed while choosing a file. Reopen the entry and try again.");
+        RESOURCE_KEYS.put("Attachment target changed", "attachment_target_changed");
+        ENGLISH.put("Attachment format requires a newer vault version", "This attachment requires a newer vault format. Use a current version of the app.");
+        RESOURCE_KEYS.put("Attachment format requires a newer vault version", "attachment_format_newer");
+        ENGLISH.put("Vault with attachments exceeds backup limit", "The vault with attachments exceeds the 8 MiB backup limit. No changes were saved.");
+        RESOURCE_KEYS.put("Vault with attachments exceeds backup limit", "attachment_backup_limit");
     }
     static String resourceKey(String message) { return RESOURCE_KEYS.get(message); }
     static String translate(String message, boolean english) {

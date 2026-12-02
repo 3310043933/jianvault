@@ -15,6 +15,7 @@ Maintainer publishing: after configuring signing secrets, double-click `发布�
 - **Authenticator:** scan a QR code or enter a TOTP setup key. Supports SHA1/SHA256/SHA512, 6/8 digits, and refresh periods of 1–300 seconds.
 - **Website credentials:** save names, URLs, usernames, passwords, and multiline notes. Organize entries into groups or leave them ungrouped, search by name/URL/username, and copy individual fields or the complete entry.
 - **Recovery codes:** store and mark codes used within authenticator entries. Copying a code does not mark it used or change its status on the website. Website credential pages use notes instead of recovery-code controls.
+- **Encrypted attachments:** open an existing website entry → Attachments to add files, including ZIP archives, save an external copy, or remove them. ZIP archives remain opaque and are never extracted.
 - **Encrypted backups:** supply your own key, export all vault records and groups as encrypted text, copy the text, or save a UTF-8 TXT file. Import through a TXT file or pasted text.
 - **Exact-match merge:** skip only records whose complete stored contents match. Any changed field creates a separate entry. Existing records remain intact, including existing local duplicates. Replacement is a separate, confirmed action.
 - **21 languages:** choose a language on first launch and change it under **Navigation menu → Language**. Options include representative flags and native names. Follow-system mode is available; saved names, credentials, notes, groups, and backups are never translated.
@@ -33,9 +34,9 @@ The navigation menu contains five pages: **Authenticator**, **Website credential
 
 Open **Encrypted import / export**:
 
-- **Export:** enter and confirm your own key of 12–1024 characters. Case, Unicode, and spaces are preserved. Export includes TOTP accounts, website credentials, notes, groups (including empty groups), recovery codes, and used flags. The key is not saved in the backup or persisted by the app.
+- **Export:** enter and confirm your own key of 12–1024 characters. Case, Unicode, and spaces are preserved. Export includes TOTP accounts, website credentials, notes, groups (including empty groups), recovery codes, used flags, and attachment names, media types, order, and exact file bytes. The key is not saved in the backup or persisted by the app.
 - **Import:** select the encrypted TXT file or paste the encrypted text, then enter the same key. Nothing changes before decryption and confirmation.
-- **Merge:** preview additions and skips. Complete equality includes type, names, URL, username, password, notes, group membership, TOTP key/settings, and recovery-code contents, order, and used flags. Same-name groups are matched before comparing entries; internal group IDs alone do not create duplicates. Group conflicts are preserved separately. Reimporting the same backup is idempotent.
+- **Merge:** preview additions and skips. Complete equality includes type, names, URL, username, password, notes, group membership, TOTP key/settings, recovery-code contents, order, and used flags, and attachment names, media types, order, and bytes. Same-name groups are matched before comparing entries; internal group IDs alone do not create duplicates. Group conflicts are preserved separately. Reimporting the same backup is idempotent.
 - **Replace:** a separate confirmation replaces the entire local vault. Local records absent from the backup are deleted. If the local vault cannot be read, merging is unavailable and replacement is the recovery option.
 
 Keep the backup and its key separately. **A lost key cannot decrypt a backup.** Import re-encrypts the data with the destination device's local key, so a backup can be transferred between devices. This is manual transfer, not automatic cloud synchronization.
@@ -92,3 +93,13 @@ No project-wide license has been selected yet. Third-party component notices and
 Supported languages: English, Simplified Chinese, Traditional Chinese, Spanish, French, German, Portuguese, Russian, Arabic, Hindi, Bengali, Japanese, Korean, Indonesian, Turkish, Vietnamese, Italian, Thai, Persian, Urdu, and Swahili, plus system default. Arabic, Persian, and Urdu use right-to-left layout and drawer gestures. Flags are representative markers; languages are used across national borders.
 
 English and Simplified Chinese use the original copy. Other locales are machine-assisted initial translations and have not all received native-speaker review. UI text, validation errors, and copied field labels are bundled statically in the APK. The app never translates over the network or translates user data. Existing installations without an explicit language preference see the chooser once; an explicitly saved preference is preserved.
+
+## Website attachments
+
+Save a website entry first, then open its details and select **Attachments**. The file picker accepts any openable file, including ZIP. Each attachment is limited to 2 MiB, each entry to 10 files, and the vault as a whole to 3 MiB and 100 attachments. Actual bytes read are bounded; claimed file sizes are not trusted. The full serialized vault with attachments must also fit the existing 8 MiB backup limit. Exceeding a limit leaves the existing vault unchanged.
+
+Names, media types, and file bytes are inside the same authenticated encrypted vault and travel with encrypted TXT/clipboard backups. No plaintext attachment cache is created. Adding a file leaves the original source file unchanged. **Save a copy** deliberately writes a normal, unencrypted file to the location selected by the user, after confirmation. Removing an attachment removes the in-app encrypted copy; previous exports and backups remain. Copy all continues to copy text fields only.
+
+File selection returns through system authentication. An in-memory digest binds the operation to the exact vault snapshot; a changed vault cancels it. Rotation retains only this binding and the document URI, never plaintext file data. A killed process cancels the pending attachment operation.
+
+Vaults containing attachments use inner format 3, which older app versions reject rather than silently dropping files. Existing format 2 vaults and backups remain readable. Without attachments, serialization retains format 2. Use the current app on devices receiving attachment backups.

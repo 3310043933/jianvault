@@ -36,7 +36,7 @@ final class Vault {
         } finally { Arrays.fill(plain, (byte) 0); }
     }
     void save(VaultState state) throws Exception {
-        byte[] plain = VaultCodec.encode(state).getBytes(StandardCharsets.UTF_8);
+        byte[] plain = VaultCodec.encodeForStorage(state);
         byte[] blob;
         try { blob = VaultCipher.encrypt(plain, key(true)); } finally { Arrays.fill(plain, (byte) 0); }
         FileOutputStream stream = null;
